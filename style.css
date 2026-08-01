@@ -70,7 +70,7 @@ body {
   gap: 16px;
 }
 
-/* --- Upload Zone --- */
+/* --- Upload Zone (deprecated) --- */
 .upload-zone {
   border: 2px dashed rgba(255,255,255,0.3);
   border-radius: var(--radius);
@@ -92,6 +92,32 @@ body {
   font-size: 0.7rem;
   opacity: 0.7;
 }
+
+/* --- Data Badge --- */
+.data-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255,255,255,0.12);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 0.75rem;
+  color: #EAF0F8;
+}
+
+.data-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex-shrink: 0;
+}
+
+.data-badge.loading .dot { background: var(--gold); animation: pulse 1s infinite; }
+.data-badge.ok .dot { background: #4ADE80; }
+.data-badge.err .dot { background: var(--red); }
+
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
 
 .freq-toggle {
   display: flex;

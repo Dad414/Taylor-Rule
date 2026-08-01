@@ -41,6 +41,97 @@ const COLORS = {
   green: '#2E7D32', gray: '#AAAAAA', purple: '#7B5EA7'
 };
 
+/* ---------- IMF-STYLE CHART HELPERS ---------- */
+const NBER_RECESSIONS = [
+  ['1990-07-01','1991-03-01'],
+  ['2001-03-01','2001-11-01'],
+  ['2007-12-01','2009-06-01'],
+  ['2020-02-01','2020-04-01']
+];
+
+const GRID = '#E6E8EC';
+const AXIS = '#9AA3AF';
+const RECESSION_FILL = 'rgba(155,160,170,0.13)';
+const ZLB_FILL = 'rgba(46,117,182,0.07)';
+const ZLB_RANGE = ['2008-12-01','2015-12-01'];
+
+function recessionsInRange(dates) {
+  const lo = dates[0], hi = dates[dates.length-1];
+  return NBER_RECESSIONS.filter(r=>{
+    const start = new Date(r[0]).getTime(), end = new Date(r[1]).getTime();
+    const tLo = new Date(lo).getTime(), tHi = new Date(hi).getTime();
+    return end >= tLo && start <= tHi;
+  }).map(r=>({x0:r[0], x1:r[1]}));
+}
+
+function recessionShapes(dates) {
+  return recessionsInRange(dates).map(r=>({
+    type:'rect', xref:'x', yref:'paper',
+    x0:r.x0, x1:r.x1, y0:0, y1:1,
+    fillcolor:RECESSION_FILL, line:{width:0}, layer:'below'
+  }));
+}
+
+function zlbShape(dates) {
+  const lo = new Date(dates[0]).getTime(), hi = new Date(dates[dates.length-1]).getTime();
+  const z0 = new Date(ZLB_RANGE[0]).getTime(), z1 = new Date(ZLB_RANGE[1]).getTime();
+  if(z1 < lo || z0 > hi) return null;
+  return {
+    type:'rect', xref:'x', yref:'paper',
+    x0:ZLB_RANGE[0], x1:ZLB_RANGE[1], y0:0, y1:1,
+    fillcolor:ZLB_FILL, line:{width:0}, layer:'below'
+  };
+}
+
+function baseLayout(dates, opts={}) {
+  const shapes = recessionShapes(dates);
+  const zlb = zlbShape(dates);
+  if(zlb) shapes.push(zlb);
+  const legendY = opts.legendY !== undefined ? opts.legendY : -0.2;
+  return {
+    margin: {t:14,b:44,l:54,r:18},
+    paper_bgcolor: '#FFFFFF',
+    plot_bgcolor: '#FFFFFF',
+    font: {family:"'IBM Plex Sans', sans-serif", color:'#2B3440', size:11},
+    xaxis: {
+      showgrid:false, zeroline:false,
+      showline:true, linecolor:AXIS, mirror:false,
+      tickfont:{size:10, color:'#5A6570'},
+      tickformat: dates.length>400 ? '%Y' : '%Y'
+    },
+    yaxis: {
+      showgrid:true, gridcolor:GRID, gridwidth:0.6,
+      zeroline:false,
+      tickfont:{size:10, color:'#5A6570'},
+      ...(opts.yaxis||{})
+    },
+    legend: {
+      orientation:'h', y:legendY, x:0.5, xanchor:'center',
+      font:{size:9.5, color:'#3A4450'}, bgcolor:'rgba(255,255,255,0)',
+      itemclick:false, itemdoubleclick:false
+    },
+    hovermode:'x unified',
+    hoverlabel:{font:{family:"'IBM Plex Sans', sans-serif", size:11, color:'#2B3440'}, bgcolor:'#FFFFFF', bordercolor:'#C9CFD6'},
+    shapes: shapes,
+    ...(opts.layout||{})
+  };
+}
+
+function imfLegend(n) {
+  return {orientation:'h', y:-0.2, x:0.5, xanchor:'center', font:{size:9.5, color:'#3A4450'}};
+}
+
+function fmax(arr) {
+  let m = -Infinity;
+  for(const v of arr) if(v!=null && !isNaN(v) && v>m) m=v;
+  return isFinite(m) ? m : NaN;
+}
+function fmin(arr) {
+  let m = Infinity;
+  for(const v of arr) if(v!=null && !isNaN(v) && v<m) m=v;
+  return isFinite(m) ? m : NaN;
+}
+
 /* ---------- STATE ---------- */
 const State = {
   freq: 'Q', // 'Q' or 'M'
@@ -157,6 +248,7 @@ function parseSheet(workbook, sheetName) {
   const json = XLSX.utils.sheet_to_json(sheet, {header:1, raw:false});
   if(!json.length) return [];
   const headers = json[0].map(normalizeColName);
+  const errRe = /^(#N\/A|#VALUE!|#REF!|#NAME\?|#NULL!|N\/A|NA|NaN)$/i;
   return json.slice(1).map(row=>{
     const obj={};
     headers.forEach((h,i)=>{
@@ -165,9 +257,12 @@ function parseSheet(workbook, sheetName) {
         if(typeof v==='number') v=excelDateToJSDate(v);
         else v=new Date(v);
       } else if(typeof v==='string') {
-        v=v.replace(/,/g,'');
-        const n=parseFloat(v);
-        if(!isNaN(n) && v.trim()!=='') v=n;
+        if(errRe.test(v.trim())) { v=null; }
+        else {
+          v=v.replace(/,/g,'');
+          const n=parseFloat(v);
+          if(!isNaN(n) && v.trim()!=='') v=n;
+        }
       }
       obj[h]=v;
     });
@@ -303,11 +398,22 @@ function renderMainChart(proc) {
   const dates = proc.map(r=>r.date);
   const traces = [];
 
+  // Prescription band: min–max range across selected models
+  const hi = dates.map((_,i)=>fmax(models.map(k=>proc[i]['taylor_'+k])));
+  const lo = dates.map((_,i)=>fmin(models.map(k=>proc[i]['taylor_'+k])));
+  traces.push({
+    x: dates.concat(dates.slice().reverse()),
+    y: hi.concat(lo.slice().reverse()),
+    fill: 'toself', mode: 'lines', line: {width:0},
+    fillcolor: 'rgba(27,42,74,0.07)',
+    hoverinfo: 'skip', showlegend: false, name: 'Range'
+  });
+
   traces.push({
     x: dates, y: proc.map(r=>r.ffr_us),
-    mode: 'lines', name: 'Actual FFR',
-    line: {color: COLORS.navy, width: 2.5},
-    hovertemplate: '<b>Actual FFR</b><br>%{x|%Y Q%q}<br>%{y:.2f}%<extra></extra>'
+    mode: 'lines', name: 'Effective Fed Funds Rate',
+    line: {color: COLORS.navy, width: 2.2},
+    hovertemplate: '<b>%{y:.2f}%</b> — Actual FFR<extra></extra>'
   });
 
   models.forEach(key=>{
@@ -315,23 +421,18 @@ function renderMainChart(proc) {
     traces.push({
       x: dates, y: proc.map(r=>r['taylor_'+key]),
       mode: 'lines', name: def.label,
-      line: {color: def.color, width: 1.2, dash: 'dash'},
-      hovertemplate: `<b>${def.label}</b><br>%{x|%Y Q%q}<br>%{y:.2f}%<extra></extra>`
+      line: {color: def.color, width: 1.1, dash: def.orient==='Forward' ? 'dash' : 'dot'},
+      hovertemplate: `<b>%{y:.2f}%</b> — ${def.label}<extra></extra>`
     });
   });
 
-  const layout = {
-    margin: {t:10,b:40,l:50,r:20},
-    xaxis: {title: '', gridcolor: '#E8E8E8', showgrid:true},
-    yaxis: {title: 'Interest Rate (%)', gridcolor: '#E8E8E8', ticksuffix: '%'},
-    legend: {orientation:'h', y:-0.18, x:0.5, xanchor:'center', font:{size:11}},
-    paper_bgcolor: '#fff', plot_bgcolor: '#fff',
-    hovermode: 'x unified',
-    shapes: [{
-      type: 'line', x0: dates[0], x1: dates[dates.length-1], y0: 0, y1: 0,
-      line: {color: COLORS.gray, width: 1, dash: 'dot'}
-    }]
-  };
+  const layout = baseLayout(dates, {
+    yaxis: {title:'Percent', ticksuffix:'%'},
+    layout: {
+      hovermode:'x unified',
+      legend: imfLegend(models.length+1)
+    }
+  });
 
   Plotly.newPlot('chartMain', traces, layout, {responsive:true, displayModeBar:false});
 }
@@ -341,29 +442,51 @@ function renderGapChart(proc) {
   if(!models.length) { Plotly.purge('chartGaps'); return; }
 
   const dates = proc.map(r=>r.date);
-  const traces = models.map(key=>{
-    const def = MODEL_DEFS[key];
-    return {
-      x: dates, y: proc.map(r=>r['pgap_'+key]),
-      mode: 'lines', name: def.label,
-      line: {color: def.color, width: 1.3},
-      hovertemplate: `<b>${def.label}</b><br>Gap: %{y:.2f}pp<extra></extra>`
-    };
+  const traces = [];
+
+  // Consensus band for selected models
+  const hi = dates.map((_,i)=>fmax(models.map(k=>proc[i]['pgap_'+k])));
+  const lo = dates.map((_,i)=>fmin(models.map(k=>proc[i]['pgap_'+k])));
+  traces.push({
+    x: dates.concat(dates.slice().reverse()),
+    y: hi.concat(lo.slice().reverse()),
+    fill: 'toself', mode: 'lines', line: {width:0},
+    fillcolor: 'rgba(212,160,23,0.08)',
+    hoverinfo: 'skip', showlegend: false, name: 'Model range'
   });
 
-  const layout = {
-    margin: {t:10,b:40,l:50,r:20},
-    xaxis: {title: '', gridcolor: '#E8E8E8'},
-    yaxis: {title: 'Policy Gap (pp)', gridcolor: '#E8E8E8'},
-    legend: {orientation:'h', y:-0.18, x:0.5, xanchor:'center', font:{size:11}},
-    paper_bgcolor: '#fff', plot_bgcolor: '#fff',
-    hovermode: 'x unified',
-    shapes: [
-      {type:'line', x0:dates[0], x1:dates[dates.length-1], y0:0, y1:0, line:{color:COLORS.navy, width:1.5}},
-      {type:'line', x0:dates[0], x1:dates[dates.length-1], y0:2, y1:2, line:{color:COLORS.gray, width:0.8, dash:'dash'}},
-      {type:'line', x0:dates[0], x1:dates[dates.length-1], y0:-2, y1:-2, line:{color:COLORS.gray, width:0.8, dash:'dash'}}
-    ]
-  };
+  traces.push({
+    x: dates, y: proc.map(r=>Stat.mean(models.map(k=>r['pgap_'+k]).filter(v=>!isNaN(v)))),
+    mode: 'lines', name: 'Mean policy gap',
+    line: {color: COLORS.navy, width: 2},
+    hovertemplate: '<b>%{y:.2f} pp</b> — Mean gap<extra></extra>'
+  });
+
+  models.forEach(key=>{
+    const def = MODEL_DEFS[key];
+    traces.push({
+      x: dates, y: proc.map(r=>r['pgap_'+key]),
+      mode: 'lines', name: def.label,
+      line: {color: def.color, width: 1, dash: def.orient==='Forward' ? 'dash' : 'dot'},
+      hovertemplate: `<b>%{y:.2f} pp</b> — ${def.label}<extra></extra>`
+    });
+  });
+
+  const layout = baseLayout(dates, {
+    yaxis: {title:'Policy gap (percentage points)', ticksuffix:' pp'},
+    layout: {
+      hovermode:'x unified',
+      legend: imfLegend(models.length+1),
+      shapes: [
+        ...recessionShapes(dates),
+        {type:'line', xref:'paper', y0:2, y1:2, yref:'y', x0:0, x1:1, line:{color:AXIS, width:0.8, dash:'dash'}},
+        {type:'line', xref:'paper', y0:-2, y1:-2, yref:'y', x0:0, x1:1, line:{color:AXIS, width:0.8, dash:'dash'}},
+        {type:'line', xref:'paper', y0:0, y1:0, yref:'y', x0:0, x1:1, line:{color:COLORS.navy, width:1.2}},
+        {type:'rect', xref:'paper', yref:'y', x0:0, x1:1, y0:-2, y1:2,
+         fillcolor:'rgba(46,125,50,0.05)', line:{width:0}, layer:'below'}
+      ]
+    }
+  });
 
   Plotly.newPlot('chartGaps', traces, layout, {responsive:true, displayModeBar:false});
 }
@@ -377,7 +500,7 @@ function renderDistChart(proc) {
     const gaps = proc.map(r=>r['pgap_'+key]).filter(v=>!isNaN(v));
     return {
       x: gaps, type: 'histogram', name: def.label,
-      opacity: 0.65, marker: {color: def.color, line: {width:0}},
+      opacity: 0.55, marker: {color: def.color, line: {width:0}},
       histnorm: 'probability density',
       nbinsx: 25,
       hovertemplate: `${def.label}<br>Gap: %{x:.2f}<br>Density: %{y:.3f}<extra></extra>`
@@ -385,13 +508,21 @@ function renderDistChart(proc) {
   });
 
   const layout = {
-    margin: {t:10,b:40,l:50,r:20},
-    xaxis: {title: 'Policy Gap (pp)', gridcolor: '#E8E8E8'},
-    yaxis: {title: 'Density', gridcolor: '#E8E8E8'},
-    legend: {orientation:'h', y:-0.18, x:0.5, xanchor:'center', font:{size:11}},
-    paper_bgcolor: '#fff', plot_bgcolor: '#fff',
+    margin: {t:14,b:44,l:54,r:18},
+    paper_bgcolor: '#FFFFFF',
+    plot_bgcolor: '#FFFFFF',
+    font: {family:"'IBM Plex Sans', sans-serif", color:'#2B3440', size:11},
+    xaxis: {title:'Policy gap (percentage points)', showgrid:false, zeroline:false,
+      showline:true, linecolor:AXIS, tickfont:{size:10, color:'#5A6570'}},
+    yaxis: {title:'Density', showgrid:true, gridcolor:GRID, gridwidth:0.6,
+      zeroline:false, tickfont:{size:10, color:'#5A6570'}},
     barmode: 'overlay',
-    shapes: [{type:'line', x0:0, x1:0, y0:0, y1:1, line:{color:COLORS.navy, width:1.5, dash:'dash'}, yref:'paper'}]
+    legend: imfLegend(models.length),
+    hovermode:'x unified',
+    hoverlabel:{font:{family:"'IBM Plex Sans', sans-serif", size:11, color:'#2B3440'}, bgcolor:'#FFFFFF', bordercolor:'#C9CFD6'},
+    shapes: [
+      {type:'line', x0:0, x1:0, y0:0, y1:1, line:{color:COLORS.navy, width:1.5, dash:'dash'}, yref:'paper'}
+    ]
   };
 
   Plotly.newPlot('chartDist', traces, layout, {responsive:true, displayModeBar:false});
@@ -412,19 +543,26 @@ function renderRegimeChart(proc) {
     y: regimes,
     z: z,
     type: 'heatmap',
-    colorscale: [[0,'#2E75B6'],[0.5,'#FFFFFF'],[1,'#C0392B']],
+    colorscale: [
+      [0.0, '#7B1F1F'],
+      [0.25, '#D64541'],
+      [0.5, '#FFFFFF'],
+      [0.75, '#3A6EA5'],
+      [1.0, '#1B3B6F']
+    ],
     zmid: 0,
     hovertemplate: '%{y}<br>%{x}<br>Mean Gap: %{z:.2f}pp<extra></extra>',
     text: z.map(row=>row.map(v=>v!=null?v.toFixed(2):'')),
     texttemplate: '%{text}',
-    textfont: {size:10}
+    textfont: {size:10, color:'#2B3440'}
   };
 
   const layout = {
-    margin: {t:10,b:80,l:180,r:20},
-    xaxis: {title: '', tickangle: -35, tickfont:{size:9}},
-    yaxis: {title: '', tickfont:{size:10}},
-    paper_bgcolor: '#fff', plot_bgcolor: '#fff'
+    margin: {t:14,b:120,l:180,r:20},
+    xaxis: {title: '', tickangle: -35, tickfont:{size:9, color:'#5A6570'}, showgrid:false},
+    yaxis: {title: '', tickfont:{size:10, color:'#5A6570'}},
+    paper_bgcolor: '#fff', plot_bgcolor: '#fff',
+    font: {family:"'IBM Plex Sans', sans-serif", color:'#2B3440'}
   };
 
   Plotly.newPlot('chartRegimes', [trace], layout, {responsive:true, displayModeBar:false});
@@ -450,19 +588,24 @@ function renderCorrChart(proc) {
     y: models.map(k=>MODEL_DEFS[k].label),
     z: corr,
     type: 'heatmap',
-    colorscale: [[0,'#C0392B'],[0.5,'#FFFFFF'],[1,'#2E7D32']],
+    colorscale: [
+      [0.0, '#1B3B6F'],
+      [0.5, '#FFFFFF'],
+      [1.0, '#7B1F1F']
+    ],
     zmin: -1, zmax: 1,
     hovertemplate: '%{y} vs %{x}<br>Corr: %{z:.3f}<extra></extra>',
     text: corr.map(row=>row.map(v=>v.toFixed(2))),
     texttemplate: '%{text}',
-    textfont: {size:10}
+    textfont: {size:10, color:'#2B3440'}
   };
 
   const layout = {
-    margin: {t:10,b:100,l:100,r:20},
-    xaxis: {title: '', tickangle: -45, tickfont:{size:9}},
-    yaxis: {title: '', tickfont:{size:9}},
-    paper_bgcolor: '#fff', plot_bgcolor: '#fff'
+    margin: {t:14,b:140,l:140,r:20},
+    xaxis: {title: '', tickangle: -45, tickfont:{size:9, color:'#5A6570'}},
+    yaxis: {title: '', tickfont:{size:9, color:'#5A6570'}},
+    paper_bgcolor: '#fff', plot_bgcolor: '#fff',
+    font: {family:"'IBM Plex Sans', sans-serif", color:'#2B3440'}
   };
 
   Plotly.newPlot('chartCorr', [trace], layout, {responsive:true, displayModeBar:false});
@@ -511,22 +654,23 @@ function renderRollingChart(proc) {
 
   if(!traces.length) { Plotly.purge('chartRolling'); return; }
 
-  const layout = {
-    margin: {t:10,b:40,l:50,r:20},
-    xaxis: {title: '', gridcolor: '#E8E8E8'},
-    yaxis: {title: 'βπ (Inflation Response)', gridcolor: '#E8E8E8'},
-    legend: {orientation:'h', y:-0.18, x:0.5, xanchor:'center', font:{size:11}},
-    paper_bgcolor: '#fff', plot_bgcolor: '#fff',
-    hovermode: 'x unified',
-    shapes: [
-      {type:'line', x0:traces[0].x[0], x1:traces[0].x[traces[0].x.length-1], y0:1, y1:1, line:{color:COLORS.green, width:1.5, dash:'dash'}},
-      {type:'line', x0:traces[0].x[0], x1:traces[0].x[traces[0].x.length-1], y0:1.5, y1:1.5, line:{color:COLORS.red, width:1, dash:'dot'}}
-    ],
-    annotations: [
-      {x:traces[0].x[Math.floor(traces[0].x.length*0.95)], y:1.05, text:'Taylor Principle (1.0)', showarrow:false, font:{size:9,color:COLORS.green}, xref:'x', yref:'y'},
-      {x:traces[0].x[Math.floor(traces[0].x.length*0.95)], y:1.55, text:'Taylor coeff (1.5)', showarrow:false, font:{size:9,color:COLORS.red}, xref:'x', yref:'y'}
-    ]
-  };
+  const dates = traces[0].x;
+  const layout = baseLayout(dates, {
+    yaxis: {title:'βπ (inflation response)', ticksuffix:''},
+    layout: {
+      hovermode:'x unified',
+      legend: imfLegend(traces.length),
+      shapes: [
+        ...recessionShapes(dates),
+        {type:'line', x0:dates[0], x1:dates[dates.length-1], y0:1, y1:1, line:{color:COLORS.green, width:1.5, dash:'dash'}},
+        {type:'line', x0:dates[0], x1:dates[dates.length-1], y0:1.5, y1:1.5, line:{color:COLORS.red, width:1, dash:'dot'}}
+      ],
+      annotations: [
+        {x:dates[Math.floor(dates.length*0.95)], y:1.05, text:'Taylor Principle (1.0)', showarrow:false, font:{size:9,color:COLORS.green}, xref:'x', yref:'y'},
+        {x:dates[Math.floor(dates.length*0.95)], y:1.55, text:'Taylor coeff (1.5)', showarrow:false, font:{size:9,color:COLORS.red}, xref:'x', yref:'y'}
+      ]
+    }
+  });
 
   Plotly.newPlot('chartRolling', traces, layout, {responsive:true, displayModeBar:false});
 }
@@ -612,6 +756,15 @@ function refreshAll() {
 }
 
 /* ---------- DATA LOADING ---------- */
+function setDataBadge(state, text) {
+  const badge = document.getElementById('dataStatus');
+  const parent = badge && badge.parentElement;
+  if(!parent) return;
+  parent.classList.remove('loading','ok','err');
+  if(state) parent.classList.add(state);
+  badge.textContent = text;
+}
+
 function processLoadedData() {
   ['Q','M'].forEach(freq=>{
     const raw = State.data[freq];
@@ -619,48 +772,28 @@ function processLoadedData() {
     State.processed[freq] = computeTaylor(raw, freq);
   });
 
+  const qOk = State.processed.Q && State.processed.Q.length;
+  const mOk = State.processed.M && State.processed.M.length;
+
+  if(!qOk && !mOk) {
+    setDataBadge('err', 'No data found in data/ folder');
+    return;
+  }
+
   document.getElementById('emptyState').style.display = 'none';
   document.getElementById('contentArea').style.display = 'block';
   document.getElementById('rightEmpty').style.display = 'none';
   document.getElementById('rightContent').style.display = 'block';
 
+  if(!State.processed[State.freq] && State.processed.Q) State.freq = 'Q';
+
   buildModelList();
   refreshAll();
-}
 
-function handleFiles(files) {
-  const loading = document.getElementById('loadingOverlay');
-  const loadingText = document.getElementById('loadingText');
-  loading.classList.remove('hidden');
-
-  let pending = 0;
-  const checkDone = ()=>{ if(--pending<=0){ loading.classList.add('hidden'); processLoadedData(); } };
-
-  Array.from(files).forEach(file=>{
-    pending++;
-    loadingText.textContent = `Reading ${file.name}...`;
-    const reader = new FileReader();
-    reader.onload = e=>{
-      try {
-        const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, {type:'array'});
-        const isQ = file.name.toLowerCase().includes('quarter');
-        const isM = file.name.toLowerCase().includes('month');
-        const parsed = parseSheet(workbook);
-        if(isQ) State.data.Q = parsed;
-        else if(isM) State.data.M = parsed;
-        else {
-          if(parsed.length > 400) State.data.M = parsed; else State.data.Q = parsed;
-        }
-        document.getElementById('uploadStatus').textContent = file.name;
-      } catch(err) {
-        console.error('Parse error:', err);
-        alert('Error parsing ' + file.name + ': ' + err.message);
-      }
-      checkDone();
-    };
-    reader.readAsArrayBuffer(file);
-  });
+  const labels = [];
+  if(qOk) labels.push('Quarterly');
+  if(mOk) labels.push('Monthly');
+  setDataBadge('ok', `Loaded: ${labels.join(' + ')}`);
 }
 
 async function tryAutoLoad() {
@@ -676,29 +809,14 @@ async function tryAutoLoad() {
       const buf = await resp.arrayBuffer();
       const workbook = XLSX.read(new Uint8Array(buf), {type:'array'});
       State.data[freq] = parseSheet(workbook);
-      document.getElementById('uploadStatus').textContent = 'Auto-loaded';
     } catch(e) { /* ignore */ }
   }
 
-  if(State.data.Q || State.data.M) {
-    processLoadedData();
-  }
+  processLoadedData();
 }
 
 /* ---------- EVENTS ---------- */
 function initEvents() {
-  const uploadZone = document.getElementById('uploadZone');
-  const fileInput = document.getElementById('fileInput');
-
-  uploadZone.addEventListener('click', ()=>fileInput.click());
-  uploadZone.addEventListener('dragover', e=>{ e.preventDefault(); uploadZone.classList.add('dragover'); });
-  uploadZone.addEventListener('dragleave', ()=>uploadZone.classList.remove('dragover'));
-  uploadZone.addEventListener('drop', e=>{
-    e.preventDefault(); uploadZone.classList.remove('dragover');
-    handleFiles(e.dataTransfer.files);
-  });
-  fileInput.addEventListener('change', e=>handleFiles(e.target.files));
-
   document.getElementById('btnQuarterly').addEventListener('click', ()=>{
     State.freq='Q';
     document.getElementById('btnQuarterly').classList.add('active');

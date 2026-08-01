@@ -32,16 +32,10 @@
       <button id="btnQuarterly" class="active">Quarterly</button>
       <button id="btnMonthly">Monthly</button>
     </div>
-    <div class="upload-zone" id="uploadZone">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-        <polyline points="17 8 12 3 7 8"/>
-        <line x1="12" y1="3" x2="12" y2="15"/>
-      </svg>
-      <span>Upload Excel</span>
-      <span class="status" id="uploadStatus">or use data/ folder</span>
+    <div class="data-badge">
+      <span class="dot"></span>
+      <span id="dataStatus">Loading data/ folder...</span>
     </div>
-    <input type="file" id="fileInput" accept=".xlsx,.xls" multiple style="display:none">
   </div>
 </header>
 
@@ -98,8 +92,8 @@
         <line x1="16" y1="17" x2="8" y2="17"/>
         <polyline points="10 9 9 9 8 9"/>
       </svg>
-      <h3>Upload Your Data</h3>
-      <p>Drag and drop your <strong>quarterly</strong> and <strong>monthly</strong> Excel files here, or place them in the <code>data/</code> folder as <code>taylor_data_quarterly_adjusted.xlsx</code> and <code>taylor_data_monthly_adjusted.xlsx</code>.</p>
+      <h3>No Data Found</h3>
+      <p>Place your Excel files in the <code>data/</code> folder as <code>taylor_data_quarterly_adjusted.xlsx</code> and <code>taylor_data_monthly_adjusted.xlsx</code>, then serve the app over HTTP (e.g. <code>python -m http.server</code>) and refresh.</p>
     </div>
 
     <div id="contentArea" style="display:none">
@@ -114,7 +108,7 @@
           </svg>
           Effective FFR vs. Taylor Rule Prescriptions
         </h3>
-        <div class="chart-subtitle">Navy = Actual FFR &middot; Dashed = Model prescriptions &middot; Shaded = Policy gap</div>
+        <div class="chart-subtitle">Solid navy = Effective FFR &middot; Dashed = model prescriptions &middot; Shaded band = range across selected models &middot; Gray bands = NBER recessions</div>
         <div id="chartMain" class="chart-container" style="min-height:420px"></div>
       </div>
 
@@ -131,7 +125,7 @@
       <div class="tab-content active" id="tab-gaps">
         <div class="chart-card">
           <h3>Policy Gaps Over Time</h3>
-          <div class="chart-subtitle">Positive = FFR above Taylor (restrictive) &middot; Negative = FFR below Taylor (accommodative)</div>
+          <div class="chart-subtitle">Bold navy = mean gap across models &middot; Dashed = individual models &middot; Green zone = within ±2pp &middot; Gray bands = recessions</div>
           <div id="chartGaps" class="chart-container" style="min-height:380px"></div>
         </div>
       </div>
@@ -167,7 +161,7 @@
       <div class="tab-content" id="tab-rolling">
         <div class="chart-card">
           <h3>Rolling Inflation Response Coefficient</h3>
-          <div class="chart-subtitle">20-period rolling OLS: does the Taylor Principle hold over time?</div>
+          <div class="chart-subtitle">20-period rolling OLS &middot; Does the Taylor Principle (βπ &gt; 1) hold over time?</div>
           <div id="chartRolling" class="chart-container" style="min-height:380px"></div>
         </div>
       </div>
